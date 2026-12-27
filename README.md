@@ -41,7 +41,7 @@
 - 长期记忆必须写入用户可见、可读、可编辑、可删除的位置。
 - 对本 Skill 而言，用户删除对应可见文件后，Skill 不再读取或使用其中内容，也不会从隐藏副本恢复。
 - 长期协作默认隔离到当前项目或用户指定工作空间，不自动混用不同客户、团队、身份或项目经验。
-- 用户明确说“以后这样做”时，可进入快速规则通道，但会标注为“用户明确指定”，不会伪装成经过案例验证的方法。
+- 用户明确说“以后这样做”时，标为“用户明确指定”，不视为经过案例验证的方法。当前对话可按用户指示执行，跨会话保存须先取得明确授权并确认范围。
 
 > 宿主平台自身保存的聊天记录、账户数据或日志由平台自身的数据设置管理，不属于知识内容系统的可见工作空间。
 
@@ -121,18 +121,9 @@ knowledge-content-system/
 
 ## 验证与测试
 
-仓库提供两份等价的一致性与重命名验收脚本：
+Python 3 和 PowerShell 7 两个原生入口共用 [静态验收规则](tests/contract.json)，各自可独立运行。它们按文件、字段和段落检查当前清单格式、明确调用、入口链接、十份协议和回执模板，并扫描 Markdown 与 YAML 中的旧英文显示名。缺文件、编码错误或规则不符时返回非零并指出文件。
 
-- [`tests/verify-knowledge-content-system.ps1`](./tests/verify-knowledge-content-system.ps1)：原始 PowerShell 验收脚本；
-- [`tests/verify-knowledge-content-system.py`](./tests/verify-knowledge-content-system.py)：用于没有 PowerShell 环境时的跨平台 Python 版本。
-
-两份脚本都扫描仓库中的 `.md` 与 `.yaml` 文件，并检查：
-
-- `skill.yaml` 与 `agents/openai.yaml` 的“知识内容系统”显示名是否一致；
-- 5 种明确调用词是否仍存在；
-- 用户可见内容中是否意外出现旧版英文显示名；
-- 默认“不创建长期记忆或工作空间”的保护语义是否存在；
-- 旧工作区兼容说明是否仍保留。
+规则固定了当前 YAML 排版和部分关键句，未实现通用 YAML 解析或自然语言推理。修改格式或措辞时需复核规则和反例。静态检查不能证明宿主实际执行了授权、隔离或删除。真实行为按[独立宿主验收单](tests/host-acceptance.md)单独取证。
 
 本地使用 PowerShell：
 
@@ -146,9 +137,14 @@ pwsh -NoProfile -File ./tests/verify-knowledge-content-system.ps1
 python ./tests/verify-knowledge-content-system.py
 ```
 
-CI 运行：[`.github/workflows/verify.yml`](./.github/workflows/verify.yml) 在每次 `push` 和 `pull_request` 时使用 `windows-latest` 先执行原 PowerShell 脚本，再执行跨平台 Python 脚本；任何一项失败都会令工作流失败。两份脚本通过时均输出 `Knowledge Content System rename acceptance checks: PASS`。
+在临时副本中重放缺文件、注册错误、边界反转和编码损坏等负例，第二条命令还需要 pwsh：
 
-当前实际结果：截至 2026-08-17，`main` 分支的仓库验收已在 GitHub Actions 中通过。页面顶部徽章与 GitHub Actions 运行记录用于显示后续提交的最新状态。本验收只检查仓库命名与关键边界的一致性，不代表已完成端到端平台兼容性、用户效果或大规模产品验证。
+```bash
+python tests/regression.py
+python tests/regression.py --powershell
+```
+
+[CI](.github/workflows/verify.yml) 在 push 和 pull_request 时使用 windows-latest 执行两个入口和两轮相同负例。原入口成功时保留输出 `Knowledge Content System rename acceptance checks: PASS`。
 
 ## 平台能力
 
