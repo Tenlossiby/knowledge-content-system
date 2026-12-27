@@ -22,3 +22,10 @@ jobs:
           python-version: "3.x"
       - name: Run cross-platform repository verification
         run: python ./tests/verify-knowledge-content-system.py
+      - name: Run identical negative cases against both entry points
+        env:
+          PYTHONUTF8: "1"
+        run: |
+          python tests/regression.py
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python tests/regression.py --powershell

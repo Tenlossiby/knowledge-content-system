@@ -1,27 +1,74 @@
-function FromCodePoints([int[]] $codes) {
-  return -join ($codes | ForEach-Object { [char]$_ })
-}
-
+# Static contract checks only. No Python or third-party modules required.
+$ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$files = Get-ChildItem -LiteralPath $root -Recurse -File | Where-Object { $_.Extension -in '.md', '.yaml' }
-$text = ($files | ForEach-Object { Get-Content -Raw -Encoding utf8 $_.FullName }) -join "`n"
-$systemName = FromCodePoints @(0x77e5,0x8bc6,0x5185,0x5bb9,0x7cfb,0x7edf)
-$explicitCalls = @(
-  $systemName,
-  ((FromCodePoints @(0x7528)) + $systemName),
-  ((FromCodePoints @(0x8c03,0x7528)) + $systemName),
-  ((FromCodePoints @(0x6253,0x5f00)) + $systemName),
-  ((FromCodePoints @(0x542f,0x52a8)) + $systemName)
-)
+$utf8 = [System.Text.UTF8Encoding]::new($false, $true)
 
-if ((Get-Content -Raw -Encoding utf8 (Join-Path $root 'skill.yaml')) -notmatch [regex]::Escape("name: $systemName")) { throw 'skill.yaml display name is incorrect.' }
-if ((Get-Content -Raw -Encoding utf8 (Join-Path $root 'agents\openai.yaml')) -notmatch [regex]::Escape("display_name: `"$systemName`"")) { throw 'OpenAI display name is incorrect.' }
-foreach ($phrase in $explicitCalls) {
-  if ($text -notmatch [regex]::Escape($phrase)) { throw "Missing explicit invocation: $phrase" }
+function Read-Text([string] $name) {
+    try {
+        $bytes = [IO.File]::ReadAllBytes((Join-Path $root $name))
+        $text = $utf8.GetString($bytes).TrimStart([char]0xfeff)
+        return $text.Replace("`r`n", "`n").Replace("`r", "`n")
+    } catch {
+        throw "${name}: $($_.Exception.Message)"
+    }
 }
-if ($text -match 'Professional Method Compiler') { throw 'Unexpected user-visible legacy English name.' }
-$noWrite = FromCodePoints @(0x4e0d,0x521b,0x5efa,0x957f,0x671f,0x8bb0,0x5fc6,0x6216,0x5de5,0x4f5c,0x7a7a,0x95f4)
-$legacyWorkspace = FromCodePoints @(0x65e7,0x5de5,0x4f5c,0x533a)
-if ($text -notmatch [regex]::Escape($noWrite)) { throw 'Default no-write protection missing.' }
-if ($text -notmatch [regex]::Escape($legacyWorkspace)) { throw 'Legacy workspace compatibility missing.' }
-Write-Output 'Knowledge Content System rename acceptance checks: PASS'
+
+function Test-References($rules) {
+    $required = @($rules.PSObject.Properties.Name | Where-Object { $_ -clike 'references/*' })
+    $manifest = Read-Text 'skill.yaml'
+    $registered = [regex]::Matches($manifest, '(?m)^  - file: (.+)$')
+    $names = @($registered | ForEach-Object { $_.Groups[1].Value })
+    if ($required.Count -ne 10 -or (Compare-Object $required $names -CaseSensitive)) {
+        throw 'skill.yaml: expected each of the ten protocols exactly once'
+    }
+
+    $entry = Read-Text 'SKILL.md'
+    foreach ($link in [regex]::Matches($entry, '\]\((references/[^)\n]+)\)')) {
+        $target = $link.Groups[1].Value
+        if ($target -cnotin $required) {
+            throw "SKILL.md: unknown protocol $target"
+        }
+    }
+    $section = (($entry -csplit '## 选择性读取\n', 2)[-1] -csplit '\n## ', 2)[0]
+    $links = [regex]::Matches($section, '\[([^\]\n]+)\]\((references/[^)\n]+)\)')
+    $targets = @($links | ForEach-Object { $_.Groups[2].Value })
+    if ($targets.Count -ne 10 -or (Compare-Object $required $targets -CaseSensitive)) {
+        throw 'SKILL.md: expected one selection link per protocol'
+    }
+    foreach ($link in $links) {
+        $label = $link.Groups[1].Value
+        $target = $link.Groups[2].Value
+        if ($label -cne [IO.Path]::GetFileName($target)) {
+            throw "SKILL.md: label $label does not match $target"
+        }
+    }
+}
+
+try {
+    $rules = Read-Text 'tests/contract.json' | ConvertFrom-Json
+    if (-not $rules.PSObject.Properties.Name) {
+        throw 'tests/contract.json: empty contract'
+    }
+    foreach ($file in $rules.PSObject.Properties) {
+        $text = Read-Text $file.Name
+        foreach ($check in $file.Value.PSObject.Properties) {
+            $count = [regex]::Matches($text, $check.Value, 'Multiline').Count
+            if ($count -ne 1) {
+                throw "$($file.Name): $($check.Name) (expected 1 match, got $count)"
+            }
+        }
+    }
+    Test-References $rules
+    foreach ($file in Get-ChildItem -LiteralPath $root -Recurse -Force -File) {
+        if ($file.Extension -in '.md', '.yaml') {
+            $name = [IO.Path]::GetRelativePath($root, $file.FullName)
+            if ((Read-Text $name) -match 'Professional Method Compiler') {
+                throw "${name}: legacy English name"
+            }
+        }
+    }
+    Write-Output 'Knowledge Content System rename acceptance checks: PASS'
+} catch {
+    [Console]::Error.WriteLine($_.Exception.Message)
+    exit 1
+}
